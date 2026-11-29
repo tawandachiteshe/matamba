@@ -1,4 +1,5 @@
 const std = @import("std");
+const server = @import("server.zig");
 const Io = std.Io;
 const ReadFileAllocError = Io.Dir.ReadFileAllocError;
 
@@ -40,9 +41,12 @@ pub fn main(init: std.process.Init) !void {
 
     try out.print("loaded {d} models, {d} aliases, {d} teams, {d} users", .{ config.models.len, config.aliases.len, config.teams.len, config.users.len });
     try out.flush();
+
+    try server.init(init.io, config);
 }
 
 test {
     _ = @import("http_test.zig");
     _ = @import("config_test.zig");
+    _ = @import("server_test.zig");
 }
