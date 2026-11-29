@@ -35,13 +35,9 @@ fn parseRequestLine(line: []const u8) ParseError!RequestLine {
         return ParseError.BadRequestLine;
     }
 
-    const http_version_index = std.mem.findScalarPos(u8, line, target_index, ' ') orelse return ParseError.BadRequestLine;
+    const http_version_buf = line[target_index + 1 ..];
 
-    const http_version_buf = line[http_version_index..];
-
-    // std.debug.print("HTTP Version buiffff {s} \n", .{method_buf});
-
-    if (std.mem.eql(u8, http_version_buf, "HTTP/1.1")) {
+    if (!std.mem.eql(u8, http_version_buf, "HTTP/1.1")) {
         return ParseError.UnsupportedVersion;
     }
 
@@ -52,6 +48,11 @@ fn parseHeader(line: []const u8) ParseError!Header {
     const colon_index = std.mem.findScalar(u8, line, ':') orelse return ParseError.BadHeader;
 
     var name: []const u8 = line[0..colon_index];
+
+    if (name.len == 0) {
+        return ParseError.BadHeader;
+    }
+
     if (std.mem.countScalar(u8, name, ' ') > 0) {
         return ParseError.BadHeader;
     }
@@ -70,14 +71,29 @@ fn parseHeader(line: []const u8) ParseError!Header {
     return Header{ .name = name, .value = value };
 }
 
+fn isDigit(buf: []const u8) bool {
+    for (buf) |byte| {
+        if (!std.ascii.isDigit(byte)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 pub fn parse(buf: []const u8, headers_out: []Header, limits: Limits) ParseError!Result {
-    const request_line_and_headers_index = std.mem.find(u8, buf, "\r\n\r\n") orelse return .incomplete;
-    const header_request_buf = buf[0..request_line_and_headers_index];
+    const request_line_index = std.mem.find(u8, buf, "\r\n") orelse return .incomplete;
 
-    const body = buf[request_line_and_headers_index + 4 ..];
+    const request_line_and_headers_index = std.mem.find(u8, buf, "\r\n\r\n");
+    const header_request_buf = if (request_line_and_headers_index) |index| buf[0..index] else buf;
 
-    const request_line_index = std.mem.find(u8, buf, "\r\n") orelse return ParseError.BadRequestLine;
+    if (header_request_buf.len > limits.max_header_bytes) {
+        return ParseError.HeaderTooLarge;
+    }
+
     const request_line_buf = header_request_buf[0..request_line_index];
+
+    const request_line = try parseRequestLine(request_line_buf);
 
     if (request_line_index == header_request_buf.len) {
         return .incomplete;
@@ -85,45 +101,70 @@ pub fn parse(buf: []const u8, headers_out: []Header, limits: Limits) ParseError!
 
     const header_buf = header_request_buf[request_line_index + 2 ..];
 
-    const request_line = try parseRequestLine(request_line_buf);
-
     var headers_list_buf = std.mem.splitSequence(u8, header_buf, "\r\n");
 
+    var consumed = header_request_buf.len;
+
+    if (request_line_and_headers_index) |_| {
+        consumed += 4;
+    } else {
+        return .incomplete;
+    }
+
     var header_count: usize = 0;
+    var header_bytes: usize = 0;
     while (headers_list_buf.next()) |header_value| {
         const parsed_header = try parseHeader(header_value);
-
+        const single_header_len = parsed_header.name.len + parsed_header.value.len;
         if (header_count >= headers_out.len) {
             return ParseError.TooManyHeaders;
         }
 
+        if (single_header_len > limits.max_header_bytes) {
+            return ParseError.HeaderTooLarge;
+        }
+
+        if (header_bytes > limits.max_header_bytes) {
+            return ParseError.HeaderTooLarge;
+        }
         headers_out[header_count] = parsed_header;
         header_count += 1;
-    }
 
-    if (body.len > limits.max_body_bytes) {
-        return ParseError.BodyTooLarge;
+        header_bytes += single_header_len;
     }
 
     var request = Request{ .body = "", .method = request_line.method, .target = request_line.target, .headers = headers_out[0..header_count] };
-    const body_content_len = std.fmt.parseUnsigned(usize, header(request, "Content-Length") orelse "0", 10) catch return .incomplete;
 
-    if (body_content_len > body.len) {
-        return ParseError.BodyTooLarge;
+    if (header(request, "Transfer-Encoding")) |_| return ParseError.UnsupportedTransferEncoding;
+
+    if (request_line.method == Method.POST) {
+        const content_len = header(request, "Content-Length") orelse return ParseError.LengthRequired;
+
+        if (!isDigit(content_len)) {
+            return ParseError.BadContentLength;
+        }
+
+        const body_content_len = std.fmt.parseUnsigned(usize, content_len, 10) catch return ParseError.BadContentLength;
+
+        if (body_content_len > limits.max_body_bytes) {
+            return ParseError.BodyTooLarge;
+        }
+
+        var body: []const u8 = if (request_line_and_headers_index) |index| buf[index + 4 ..] else "";
+
+        if (body_content_len > body.len) {
+            return .incomplete;
+        }
+
+        request.body = body[0..body_content_len];
+        consumed += request.body.len;
     }
 
-    request.body = body[0..body_content_len];
-
-    return Result{ .done = Parsed{ .consumed = header_request_buf.len + body.len + 4, .request = request } };
+    return Result{ .done = Parsed{ .consumed = consumed, .request = request } };
 }
 pub fn header(req: Request, name: []const u8) ?[]const u8 {
     for (req.headers) |header_value| {
-        var buf_req_name: [64]u8 = undefined;
-        var buf_name: [64]u8 = undefined;
-        const req_header_name = std.ascii.lowerString(&buf_req_name, header_value.name);
-        const header_name = std.ascii.lowerString(&buf_name, name);
-
-        if (std.mem.eql(u8, req_header_name, header_name)) {
+        if (std.ascii.eqlIgnoreCase(header_value.name, name)) {
             return header_value.value;
         }
     }
