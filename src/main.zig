@@ -43,5 +43,6 @@ pub fn main(init: std.process.Init) !void {
 }
 
 test {
+    _ = @import("http_test.zig");
     _ = @import("config_test.zig");
 }
