@@ -9,7 +9,7 @@ pub const Response = struct {
     content_type: []const u8 = "text/plain",
 };
 
-pub fn init(io: Io, config: cfg.Config) !void {
+pub fn create(io: Io, config: cfg.Config) !void {
     const address = try Io.net.IpAddress.parseIp4(config.listen.host, config.listen.port);
     var server = try Io.net.IpAddress.listen(&address, io, .{ .reuse_address = true });
     defer server.deinit(io);
@@ -36,8 +36,7 @@ pub fn init(io: Io, config: cfg.Config) !void {
         switch (result) {
             .done => {
                 std.debug.print("{any}", .{result.done});
-                try writer.print("Hello there person \n", .{});
-
+                try writeResponse(writer, .{ .body = "ok", .status = 200 });
                 try writer.flush();
 
                 reader.toss(result.done.consumed);

@@ -42,7 +42,7 @@ pub fn main(init: std.process.Init) !void {
     try out.print("loaded {d} models, {d} aliases, {d} teams, {d} users", .{ config.models.len, config.aliases.len, config.teams.len, config.users.len });
     try out.flush();
 
-    try server.init(init.io, config);
+    try server.create(init.io, config);
 }
 
 test {
