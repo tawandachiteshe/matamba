@@ -22,45 +22,34 @@ fn parseRequestLine(line: []const u8) ParseError!RequestLine {
     if (sp_count != 2) {
         return ParseError.BadRequestLine;
     }
-    var req_it = std.mem.splitScalar(u8, line, ' ');
-    var target: []const u8 = undefined;
-    var method: ?Method = null;
 
-    var count: usize = 0;
-    const RequestLinePart = enum(usize) { METHOD, TARGET, VERSION };
-    while (req_it.next()) |part| {
-        const typePart: RequestLinePart = @fromBackingInt(@intCast(count));
-        switch (typePart) {
-            RequestLinePart.METHOD => {
-                method = std.meta.stringToEnum(Method, part);
-                if (method == null) {
-                    return ParseError.UnsupportedMethod;
-                }
-            },
-            RequestLinePart.TARGET => {
-                const start_with_slash = std.mem.startsWith(u8, part, "/");
+    const method_index = std.mem.findScalar(u8, line, ' ') orelse return ParseError.BadRequestLine;
+    const method_buf = line[0..method_index];
 
-                if (!start_with_slash) {
-                    return ParseError.BadRequestLine;
-                } else {
-                    target = part;
-                }
-            },
-            RequestLinePart.VERSION => {
-                if (!std.mem.eql(u8, part, "HTTP/1.1")) {
-                    return ParseError.UnsupportedVersion;
-                }
-            },
-        }
+    const method = std.meta.stringToEnum(Method, method_buf) orelse return ParseError.UnsupportedMethod;
 
-        count += 1;
+    const target_index = std.mem.findScalarPos(u8, line, method_index + 1, ' ') orelse return ParseError.BadRequestLine;
+    const target_buf = line[method_index + 1 .. target_index];
+
+    if (!std.mem.startsWith(u8, target_buf, "/")) {
+        return ParseError.BadRequestLine;
     }
 
-    return RequestLine{ .method = method orelse Method.GET, .target = target };
+    const http_version_index = std.mem.findScalarPos(u8, line, target_index, ' ') orelse return ParseError.BadRequestLine;
+
+    const http_version_buf = line[http_version_index..];
+
+    // std.debug.print("HTTP Version buiffff {s} \n", .{method_buf});
+
+    if (std.mem.eql(u8, http_version_buf, "HTTP/1.1")) {
+        return ParseError.UnsupportedVersion;
+    }
+
+    return RequestLine{ .method = method, .target = target_buf };
 }
 
 fn parseHeader(line: []const u8) ParseError!Header {
-    const colon_index = std.mem.indexOfScalar(u8, line, ':') orelse return ParseError.BadHeader;
+    const colon_index = std.mem.findScalar(u8, line, ':') orelse return ParseError.BadHeader;
 
     var name: []const u8 = line[0..colon_index];
     if (std.mem.countScalar(u8, name, ' ') > 0) {
@@ -82,12 +71,12 @@ fn parseHeader(line: []const u8) ParseError!Header {
 }
 
 pub fn parse(buf: []const u8, headers_out: []Header, limits: Limits) ParseError!Result {
-    const request_line_and_headers_index = std.mem.indexOf(u8, buf, "\r\n\r\n") orelse return .incomplete;
+    const request_line_and_headers_index = std.mem.find(u8, buf, "\r\n\r\n") orelse return .incomplete;
     const header_request_buf = buf[0..request_line_and_headers_index];
 
     const body = buf[request_line_and_headers_index + 4 ..];
 
-    const request_line_index = std.mem.indexOf(u8, buf, "\r\n") orelse return ParseError.BadRequestLine;
+    const request_line_index = std.mem.find(u8, buf, "\r\n") orelse return ParseError.BadRequestLine;
     const request_line_buf = header_request_buf[0..request_line_index];
 
     if (request_line_index == header_request_buf.len) {
