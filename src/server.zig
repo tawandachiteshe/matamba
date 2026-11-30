@@ -14,17 +14,15 @@ pub fn create(io: Io, config: cfg.Config) !void {
     var server = try Io.net.IpAddress.listen(&address, io, .{ .reuse_address = true });
     defer server.deinit(io);
 
-    const stream = try server.accept(io);
-
-    handleConnection(io, stream);
+    try serve(io, &server, .{ .max_connections = 8, .max_accepts = 4 });
 }
 
 pub fn handleConnection(io: std.Io, stream: std.Io.net.Stream) void {
     defer stream.close(io);
-
     const mb_limit = 1024 * 1024;
-    const kb_limit = 1024 * 4;
     var read_buffer: [mb_limit]u8 = undefined;
+
+    const kb_limit = 1024 * 4;
     var write_buffer: [kb_limit]u8 = undefined;
 
     var stream_reader = stream.reader(io, &read_buffer);
@@ -38,13 +36,15 @@ pub fn handleConnection(io: std.Io, stream: std.Io.net.Stream) void {
 
         var headers: [16]http.Header = undefined;
         const result = http.parse(reader_buffered, &headers, .{}) catch |e| {
+            std.log.info("{s} \n", .{@errorName(e)});
             writeResponse(writer, errorResponse(e)) catch return;
             return;
         };
 
         switch (result) {
             .done => {
-                writeResponse(writer, route(result.done.request)) catch |err| {
+                const req = result.done.request;
+                writeResponse(writer, route(req)) catch |err| {
                     std.log.err("Failed to write response: {s}", .{@errorName(err)});
                 };
 
@@ -140,8 +140,39 @@ pub const ServeOptions = struct {
     max_accepts: ?usize = null, // test hook: stop after N accepts, wait for handlers, return
 };
 
+fn writeErrResponse(io: std.Io, stream: std.Io.net.Stream) !void {
+    const kb_limit = 1024 * 4;
+    var write_buffer: [kb_limit]u8 = undefined;
+    var stream_writer = stream.writer(io, &write_buffer);
+    const writer = &stream_writer.interface;
+    try writeResponse(writer, .{ .body = "", .status = 503 });
+}
+
+fn worker(io: std.Io, stream: std.Io.net.Stream, limiter: *ConnLimiter) void {
+    defer limiter.release();
+
+    handleConnection(io, stream);
+}
 pub fn serve(io: std.Io, server: *std.Io.net.Server, opts: ServeOptions) !void {
-    _ = io;
-    _ = server;
-    _ = opts;
+    var limiter = ConnLimiter.init(opts.max_connections);
+
+    var group = std.Io.Group.init;
+    defer group.cancel(io);
+
+    var accepted: usize = 0;
+    while (true) {
+        const stream = try server.accept(io);
+        if (limiter.tryAcquire()) {
+            try group.concurrent(io, worker, .{ io, stream, &limiter });
+        } else {
+            try writeErrResponse(io, stream);
+        }
+
+        accepted += 1;
+        if (opts.max_accepts) |max| {
+            if (accepted == max) break;
+        }
+    }
+
+    try group.await(io);
 }
