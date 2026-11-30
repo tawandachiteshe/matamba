@@ -82,24 +82,23 @@ fn isDigit(buf: []const u8) bool {
 }
 
 pub fn parse(buf: []const u8, headers_out: []Header, limits: Limits) ParseError!Result {
-    const request_line_index = std.mem.find(u8, buf, "\r\n") orelse return .incomplete;
+    var request_line_index: usize = std.mem.find(u8, buf, "\r\n") orelse return .incomplete;
 
     const request_line_and_headers_index = std.mem.find(u8, buf, "\r\n\r\n");
     const header_request_buf = if (request_line_and_headers_index) |index| buf[0..index] else buf;
 
-    if (header_request_buf.len > limits.max_header_bytes) {
+    const request_line_buf = header_request_buf[0..request_line_index];
+
+    if (buf.len > limits.max_header_bytes) {
         return ParseError.HeaderTooLarge;
     }
 
-    const request_line_buf = header_request_buf[0..request_line_index];
-
     const request_line = try parseRequestLine(request_line_buf);
-
-    if (request_line_index == header_request_buf.len) {
-        return .incomplete;
+    if (!(request_line_index == header_request_buf.len)) {
+        request_line_index += 2;
     }
 
-    const header_buf = header_request_buf[request_line_index + 2 ..];
+    const header_buf = header_request_buf[request_line_index..];
 
     var headers_list_buf = std.mem.splitSequence(u8, header_buf, "\r\n");
 
@@ -114,8 +113,13 @@ pub fn parse(buf: []const u8, headers_out: []Header, limits: Limits) ParseError!
     var header_count: usize = 0;
     var header_bytes: usize = 0;
     while (headers_list_buf.next()) |header_value| {
+        if (header_value.len == 0) {
+            break;
+        }
+
         const parsed_header = try parseHeader(header_value);
         const single_header_len = parsed_header.name.len + parsed_header.value.len;
+
         if (header_count >= headers_out.len) {
             return ParseError.TooManyHeaders;
         }

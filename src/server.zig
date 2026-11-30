@@ -13,7 +13,13 @@ pub fn create(io: Io, config: cfg.Config) !void {
     const address = try Io.net.IpAddress.parseIp4(config.listen.host, config.listen.port);
     var server = try Io.net.IpAddress.listen(&address, io, .{ .reuse_address = true });
     defer server.deinit(io);
+
     const stream = try server.accept(io);
+
+    handleConnection(io, stream);
+}
+
+pub fn handleConnection(io: std.Io, stream: std.Io.net.Stream) void {
     defer stream.close(io);
 
     const mb_limit = 1024 * 1024;
@@ -25,25 +31,27 @@ pub fn create(io: Io, config: cfg.Config) !void {
     var stream_writer = stream.writer(io, &write_buffer);
 
     const reader = &stream_reader.interface;
-    var writer = &stream_writer.interface;
+    const writer = &stream_writer.interface;
 
     while (true) {
         const reader_buffered = reader.buffered();
 
         var headers: [16]http.Header = undefined;
-        const result = try http.parse(reader_buffered, &headers, .{});
+        const result = http.parse(reader_buffered, &headers, .{}) catch |e| {
+            writeResponse(writer, errorResponse(e)) catch return;
+            return;
+        };
 
         switch (result) {
             .done => {
-                std.debug.print("{any}", .{result.done});
-                try writeResponse(writer, .{ .body = "ok", .status = 200 });
-                try writer.flush();
+                writeResponse(writer, route(result.done.request)) catch |err| {
+                    std.log.err("Failed to write response: {s}", .{@errorName(err)});
+                };
 
                 reader.toss(result.done.consumed);
             },
             .incomplete => {
-                reader.fillMore() catch |e| {
-                    std.debug.print("{s}", .{@errorName(e)});
+                reader.fillMore() catch {
                     break;
                 };
             },
@@ -53,7 +61,7 @@ pub fn create(io: Io, config: cfg.Config) !void {
 
 pub fn route(req: http.Request) Response {
     if (req.method != http.Method.GET) {
-        return .{ .body = reason(405), .status = 405, .content_type = "text/plain" };
+        return .{ .body = "", .status = 405, .content_type = "text/plain" };
     }
 
     const search_url_index = std.mem.findScalar(u8, req.target, '?') orelse req.target.len;
@@ -61,7 +69,7 @@ pub fn route(req: http.Request) Response {
         return .{ .body = "ok", .status = 200, .content_type = "text/plain" };
     }
 
-    return .{ .body = "not found", .status = 404, .content_type = "text/plain" };
+    return .{ .body = "", .status = 404, .content_type = "text/plain" };
 }
 pub fn errorResponse(err: http.ParseError) Response {
     const status: u16 = switch (err) {
@@ -77,7 +85,7 @@ pub fn errorResponse(err: http.ParseError) Response {
         http.ParseError.UnsupportedVersion => 505,
     };
 
-    return .{ .body = "", .status = status, .content_type = "text/plain" };
+    return .{ .body = "", .status = status, .content_type = "" };
 }
 pub fn reason(status: u16) []const u8 {
     const reason_text: []const u8 = switch (status) {
@@ -97,4 +105,7 @@ pub fn reason(status: u16) []const u8 {
 }
 pub fn writeResponse(w: *std.Io.Writer, res: Response) !void {
     try w.print("HTTP/1.1 {d} {s}\r\nContent-Type: {s}\r\nContent-Length: {d}\r\n\r\n{s}", .{ res.status, reason(res.status), res.content_type, res.body.len, res.body });
+    w.flush() catch |err| {
+        std.log.err("Failed to flush writer: {s}", .{@errorName(err)});
+    };
 }
