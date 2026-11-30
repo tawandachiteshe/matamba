@@ -93,6 +93,8 @@ test "404 response bytes" {
 
 test "reason phrases match RFC 9110" {
     const Case = struct { status: u16, phrase: []const u8 };
+
+    // zig fmt: off
     const cases = [_]Case{
         .{ .status = 200, .phrase = "OK" },
         .{ .status = 400, .phrase = "Bad Request" },
@@ -103,7 +105,9 @@ test "reason phrases match RFC 9110" {
         .{ .status = 431, .phrase = "Request Header Fields Too Large" },
         .{ .status = 501, .phrase = "Not Implemented" },
         .{ .status = 505, .phrase = "HTTP Version Not Supported" },
+        . {.status = 503, .phrase = "Service Unavailable"}
     };
+    // zig fmt: on
     for (cases) |c| {
         testing.expectEqualStrings(c.phrase, server.reason(c.status)) catch |e| {
             std.debug.print("wrong phrase for {d}\n", .{c.status});

@@ -98,6 +98,7 @@ pub fn reason(status: u16) []const u8 {
         431 => "Request Header Fields Too Large",
         501 => "Not Implemented",
         505 => "HTTP Version Not Supported",
+        503 => "Service Unavailable",
         else => unreachable,
     };
 
@@ -141,11 +142,13 @@ pub const ServeOptions = struct {
 };
 
 fn writeErrResponse(io: std.Io, stream: std.Io.net.Stream) !void {
+    defer stream.close(io);
     const kb_limit = 1024 * 4;
     var write_buffer: [kb_limit]u8 = undefined;
     var stream_writer = stream.writer(io, &write_buffer);
     const writer = &stream_writer.interface;
     try writeResponse(writer, .{ .body = "", .status = 503 });
+    try writer.flush();
 }
 
 fn worker(io: std.Io, stream: std.Io.net.Stream, limiter: *ConnLimiter) void {
@@ -165,7 +168,7 @@ pub fn serve(io: std.Io, server: *std.Io.net.Server, opts: ServeOptions) !void {
         if (limiter.tryAcquire()) {
             try group.concurrent(io, worker, .{ io, stream, &limiter });
         } else {
-            try writeErrResponse(io, stream);
+            writeErrResponse(io, stream) catch |e| std.debug.print("{s} \n", .{@errorName(e)});
         }
 
         accepted += 1;
