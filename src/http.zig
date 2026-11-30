@@ -89,7 +89,7 @@ pub fn parse(buf: []const u8, headers_out: []Header, limits: Limits) ParseError!
 
     const request_line_buf = header_request_buf[0..request_line_index];
 
-    if (buf.len > limits.max_header_bytes) {
+    if (header_request_buf.len > limits.max_header_bytes) {
         return ParseError.HeaderTooLarge;
     }
 
