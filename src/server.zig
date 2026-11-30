@@ -109,3 +109,39 @@ pub fn writeResponse(w: *std.Io.Writer, res: Response) !void {
         std.log.err("Failed to flush writer: {s}", .{@errorName(err)});
     };
 }
+
+pub const ConnLimiter = struct {
+    count: std.atomic.Value(usize),
+    max_connections: usize,
+
+    pub fn init(max: usize) ConnLimiter {
+        return .{ .count = std.atomic.Value(usize).init(0), .max_connections = max };
+    }
+
+    pub fn tryAcquire(self: *ConnLimiter) bool {
+        const current = active(self);
+        if (current < self.max_connections) {
+            _ = self.count.cmpxchgWeak(current, current + 1, .acq_rel, .acquire) orelse return true;
+        }
+
+        return false;
+    }
+
+    pub fn release(self: *ConnLimiter) void {
+        _ = self.count.fetchSub(1, .release);
+    }
+    pub fn active(self: *const ConnLimiter) usize {
+        return self.count.load(.acquire);
+    }
+};
+
+pub const ServeOptions = struct {
+    max_connections: usize = 64,
+    max_accepts: ?usize = null, // test hook: stop after N accepts, wait for handlers, return
+};
+
+pub fn serve(io: std.Io, server: *std.Io.net.Server, opts: ServeOptions) !void {
+    _ = io;
+    _ = server;
+    _ = opts;
+}
