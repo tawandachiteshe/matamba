@@ -11,10 +11,12 @@ pub const Response = struct {
 
 pub fn create(io: Io, config: cfg.Config) !void {
     const address = try Io.net.IpAddress.parseIp4(config.listen.host, config.listen.port);
-    var server = try Io.net.IpAddress.listen(&address, io, .{ .reuse_address = true });
+    var server = try Io.net.IpAddress.listen(&address, io, .{ .reuse_address = true, .kernel_backlog = 1024 });
     defer server.deinit(io);
 
-    try serve(io, &server, .{ .max_connections = 8, .max_accepts = 4 });
+    try serve(io, &server, .{
+        .max_connections = 1024,
+    });
 }
 
 pub fn handleConnection(io: std.Io, stream: std.Io.net.Stream) void {
