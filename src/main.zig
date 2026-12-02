@@ -46,6 +46,7 @@ pub fn main(init: std.process.Init) !void {
 }
 
 test {
+    _ = @import("openai_test.zig");
     _ = @import("limiter_test.zig");
     _ = @import("server_multi_test.zig");
     _ = @import("conn_test.zig");
